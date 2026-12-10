@@ -16,6 +16,10 @@ ALLOWED_DIRS = {'texts', 'pairs', 'scripts', '.githooks'}
 ALLOWED_FILES = {'README.md', 'LICENSE.md', 'manifest.csv', '.gitignore'}
 FIELDS = ('path source_url license attribution author genre period words sha256 collected '
           'site_terms source_id subgenre period_ai clean_version raw_path raw_sha256 split').split()
+VERSION_MANIFEST = 'texts/versions-v1.csv'
+VERSION_FIELDS = ['origin_id', *FIELDS]
+SOURCE_IDENTITY = ('source_url', 'source_id', 'license', 'attribution', 'author',
+                   'genre', 'subgenre', 'period_ai', 'split')
 PAIR_FIELDS = ('pair_id source kind group unit origin_id primary purpose neutrality_reason '
                'worse_path worse_raw_path worse_sha256 worse_raw_sha256 '
                'better_path better_raw_path better_sha256 better_raw_sha256 '
@@ -68,6 +72,27 @@ def validate(blobs: dict[str, bytes]) -> list[str]:
         origins[PurePosixPath(row['path']).stem] = row
         file(row['path'], row['sha256'], 'texts')
         file(row['raw_path'], row['raw_sha256'], 'texts')
+    versions = {}
+    for row in table(VERSION_MANIFEST, VERSION_FIELDS):
+        if any(not row.get(f) for f in VERSION_FIELDS):
+            problems.append(f'{VERSION_MANIFEST}: пустое обязательное поле')
+            continue
+        origin = origins.get(row['origin_id'])
+        if origin is None or any(row[f] != origin[f] for f in SOURCE_IDENTITY):
+            problems.append(f'{VERSION_MANIFEST}: история не связана с нынешним источником, правами или частью')
+            continue
+        key = (row['origin_id'], row['sha256'], row['raw_sha256'])
+        if key in versions:
+            problems.append(f'{VERSION_MANIFEST}: неоднозначная версия исходника')
+            continue
+        if any(not re.fullmatch('[0-9a-f]{64}', row[h])
+               or row[p] != f"texts/versions/{row[h]}.md"
+               for p, h in [('path', 'sha256'), ('raw_path', 'raw_sha256')]):
+            problems.append(f'{VERSION_MANIFEST}: исторический путь не связан с sha256')
+            continue
+        file(row['path'], row['sha256'], 'texts')
+        file(row['raw_path'], row['raw_sha256'], 'texts')
+        versions[key] = row
     seen.clear()
     for row in table('pairs/manifest.csv', PAIR_FIELDS):
         if any(not row.get(f) for f in set(PAIR_FIELDS) - {'neutrality_reason', 'label'}):
@@ -93,12 +118,12 @@ def validate(blobs: dict[str, bytes]) -> list[str]:
         date_path = any(row.get(side + '_raw_path', '').startswith('pairs/' + DATE_VERSION + '/')
                         for side in ('better', 'worse'))
         if date_path or isinstance(provenance, dict) and provenance.get('version') == DATE_VERSION:
-            problems.extend(validate_date_pair(row, provenance, origins, blobs))
+            problems.extend(validate_date_pair(row, provenance, origins, blobs, versions=versions))
     for path, data in blobs.items():
         top = path.split('/', 1)[0]
         if ('/' in path and top not in ALLOWED_DIRS) or ('/' not in path and path not in ALLOWED_FILES):
             problems.append(f'{path}: вне разрешённых путей')
-        if top in {'texts', 'pairs'} and path != 'pairs/manifest.csv' and path not in registered:
+        if top in {'texts', 'pairs'} and path not in {'pairs/manifest.csv', VERSION_MANIFEST} and path not in registered:
             problems.append(f'{path}: файл без записи в манифесте')
         if len(data) > 5 * 1024 * 1024:
             problems.append(f'{path}: больше 5 МБ')
