@@ -20,7 +20,7 @@ def _span(value, length):
     return value
 
 
-def validate_date_pair(row, proof, origins, blobs):
+def validate_date_pair(row, proof, origins, blobs, *, versions=None):
     """Вернуть ошибки одной пары; чтение происходит только из staged-снимка."""
     try:
         if (proof.get('version') != VERSION or proof.get('kind') != 'specificity'
@@ -29,10 +29,18 @@ def validate_date_pair(row, proof, origins, blobs):
                 or row['unit'] != 'fragment' or row['primary'] != 'no'
                 or row['purpose'] not in {'quality', 'diagnostic-only'}):
             raise ValueError('неверные тип, версия или назначение')
-        origin = origins[row['origin_id']]
+        current = origins[row['origin_id']]
+        expected = (proof['origin_sha256'], proof['origin_raw_sha256'])
+        origin = (current if expected == (current['sha256'], current['raw_sha256'])
+                  else (versions or {}).get((row['origin_id'], *expected)))
+        if origin is None:
+            raise ValueError('нет объявленной версии исходника')
         if (proof['origin_sha256'] != origin['sha256']
                 or proof['origin_raw_sha256'] != origin['raw_sha256']
-                or row['license'] != origin['license'] or row['attribution'] != origin['attribution']):
+                or any(origin[f] != current[f] for f in
+                       ('source_url', 'source_id', 'license', 'attribution', 'author', 'split'))
+                or row['license'] != origin['license'] or row['attribution'] != origin['attribution']
+                or row['split'] != current['split']):
             raise ValueError('версия исходника, лицензия или атрибуция не совпадает')
         raw_bytes = blobs[origin['raw_path']]
         if hashlib.sha256(raw_bytes).hexdigest() != proof['origin_raw_sha256']:
