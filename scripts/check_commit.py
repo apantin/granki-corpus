@@ -4,10 +4,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
+from date_pair_proof import validate_date_pair, VERSION as DATE_VERSION
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_DIRS = {'texts', 'pairs', 'scripts', '.githooks'}
@@ -52,6 +54,7 @@ def validate(blobs: dict[str, bytes]) -> list[str]:
         registered[path] = sha
 
     seen = set()
+    origins = {}
     for row in table('manifest.csv', FIELDS):
         if any(not row.get(f) for f in FIELDS):
             problems.append('manifest.csv: пустое обязательное поле')
@@ -62,6 +65,7 @@ def validate(blobs: dict[str, bytes]) -> list[str]:
         if row['path'] in seen:
             problems.append('manifest.csv: повтор пути')
         seen.add(row['path'])
+        origins[PurePosixPath(row['path']).stem] = row
         file(row['path'], row['sha256'], 'texts')
         file(row['raw_path'], row['raw_sha256'], 'texts')
     seen.clear()
@@ -82,6 +86,14 @@ def validate(blobs: dict[str, bytes]) -> list[str]:
         for side in ('worse', 'better'):
             file(row[side + '_path'], row[side + '_sha256'], 'pairs')
             file(row[side + '_raw_path'], row[side + '_raw_sha256'], 'pairs')
+        try:
+            provenance = json.loads(row['provenance'])
+        except (ValueError, TypeError):
+            provenance = {}
+        date_path = any(row.get(side + '_raw_path', '').startswith('pairs/' + DATE_VERSION + '/')
+                        for side in ('better', 'worse'))
+        if date_path or isinstance(provenance, dict) and provenance.get('version') == DATE_VERSION:
+            problems.extend(validate_date_pair(row, provenance, origins, blobs))
     for path, data in blobs.items():
         top = path.split('/', 1)[0]
         if ('/' in path and top not in ALLOWED_DIRS) or ('/' not in path and path not in ALLOWED_FILES):
