@@ -5,6 +5,7 @@
 """
 import hashlib
 import re
+from date_model_review import validate_model_review
 
 VERSION = 'date-adjunct-v1'
 DATE = re.compile(r'(?<!\w)в[ \t]+(?:1[89]|20)[0-9]{2}[ \t]+году(?![\w-])')
@@ -68,6 +69,9 @@ def validate_date_pair(row, proof, origins, blobs, *, versions=None):
             raise ValueError('удаление не воспроизводится буквально')
         if row['purpose'] == 'quality':
             review = proof['semantic_review']
+            if review.get('assessor') == 'model':
+                validate_model_review(row, proof, raw, better, worse, blobs)
+                return []
             if (review['assessor'] != 'agent' or review['independent_human_gold'] is not False
                     or review['scope'] != 'paired-fragment-and-origin'
                     or review['decision'] != 'suitable-construction'
