@@ -4,11 +4,19 @@
 Не зависит от установленного bench и не меняет правила прежних версий.
 """
 import hashlib
+from pathlib import PurePosixPath
 import re
 from date_model_review import validate_model_review
 
 VERSION = 'date-adjunct-v1'
 DATE = re.compile(r'(?<!\w)в[ \t]+(?:1[89]|20)[0-9]{2}[ \t]+году(?![\w-])')
+MONTH_VERSION = 'date-month-adjunct-v1'
+MONTH_DATE = re.compile(
+    r'(?<!\w)в[ \t]+(?:январе|феврале|марте|апреле|мае|июне|июле|'
+    r'августе|сентябре|октябре|ноябре|декабре)[ \t]+'
+    r'(?:1[89]|20)[0-9]{2}[ \t]+года(?![\w-])')
+PATTERNS = {VERSION: DATE, MONTH_VERSION: MONTH_DATE}
+DATE_PREFIXES = ('date-adjunct-', 'date-month-adjunct-')
 PASS = {'precision': 'lowered', 'language': 'preserved',
         'relations': 'preserved', 'other_content': 'unchanged', 'context': 'sufficient'}
 
@@ -23,13 +31,18 @@ def _span(value, length):
 
 def validate_date_pair(row, proof, origins, blobs, *, versions=None):
     """Вернуть ошибки одной пары; чтение происходит только из staged-снимка."""
+    version = VERSION
     try:
-        if (proof.get('version') != VERSION or proof.get('kind') != 'specificity'
+        version = proof.get('version')
+        if (not isinstance(version,str) or version not in PATTERNS or proof.get('kind') != 'specificity'
                 or proof.get('dose') != 'weak' or proof.get('changes') != 1
                 or row['kind'] != 'deterministic-corruption' or row['group'] != 'specificity'
                 or row['unit'] != 'fragment' or row['primary'] != 'no'
                 or row['purpose'] not in {'quality', 'diagnostic-only'}):
             raise ValueError('неверные тип, версия или назначение')
+        if any(PurePosixPath(row[side+suffix+'_path']).parent.name != version
+               for side in ['better','worse'] for suffix in ['','_raw']):
+            raise ValueError('каталог сторон пары не совпадает с версией конструктора')
         current = origins[row['origin_id']]
         expected = (proof['origin_sha256'], proof['origin_raw_sha256'])
         origin = (current if expected == (current['sha256'], current['raw_sha256'])
@@ -55,7 +68,7 @@ def validate_date_pair(row, proof, origins, blobs, *, versions=None):
                 or proof['input_sha256'] != hashlib.sha256(better_bytes).hexdigest()):
             raise ValueError('исходный фрагмент не воспроизводится')
         a, b = _span(proof['date_span'], len(better))
-        if not any(m.span() == (a, b) for m in DATE.finditer(better)):
+        if not any(m.span() == (a, b) for m in PATTERNS[version].finditer(better)):
             raise ValueError('дата не соответствует поддержанной форме')
         left, right = a, b
         if right < len(better) and better[right] in ' \t':
@@ -96,5 +109,6 @@ def validate_date_pair(row, proof, origins, blobs, *, versions=None):
                             or not quote.strip() or quote not in witnesses[evidence['where']]):
                         raise ValueError('свидетельство не буквально в указанном тексте')
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeError) as exc:
-        return [f"{row.get('pair_id', '?')}: date-adjunct-v1: {exc}"]
+        label = version if isinstance(version,str) and version in PATTERNS else 'date-proof'
+        return [f"{row.get('pair_id', '?')}: {label}: {exc}"]
     return []

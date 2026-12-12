@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
-from date_pair_proof import validate_date_pair, VERSION as DATE_VERSION
+from date_pair_proof import validate_date_pair, VERSION as DATE_VERSION, PATTERNS as DATE_PATTERNS, DATE_PREFIXES
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_DIRS = {'texts', 'pairs', 'scripts', '.githooks'}
@@ -115,9 +115,10 @@ def validate(blobs: dict[str, bytes]) -> list[str]:
             provenance = json.loads(row['provenance'])
         except (ValueError, TypeError):
             provenance = {}
-        date_path = any(row.get(side + '_raw_path', '').startswith('pairs/' + DATE_VERSION + '/')
+        date_path = any(PurePosixPath(row.get(side + '_raw_path','')).parent.name.startswith(DATE_PREFIXES)
                         for side in ('better', 'worse'))
-        if date_path or isinstance(provenance, dict) and provenance.get('version') == DATE_VERSION:
+        declared = provenance.get('version') if isinstance(provenance,dict) else None
+        if date_path or isinstance(declared,str) and declared in DATE_PATTERNS:
             problems.extend(validate_date_pair(row, provenance, origins, blobs, versions=versions))
     for path, data in blobs.items():
         top = path.split('/', 1)[0]
