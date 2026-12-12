@@ -11,10 +11,11 @@ from test_date_model_review import model_fixture
 from test_check_commit import csv_bytes
 
 
-def month_fixture(*,model=False):
+def month_fixture(*,model=False,month_name='мае'):
     row,proof,origins,blobs=fixture();template=(Path(__file__).parent/'prompts/date-semantic-v2.txt').read_bytes()
     if model:row,proof,_,_,_,blobs=model_fixture(template)
-    origin=origins['example'];raw=blobs[origin['raw_path']].decode().replace('в 2018 году','в мае 2018 года')
+    phrase=f'в {month_name} 2018 года'
+    origin=origins['example'];raw=blobs[origin['raw_path']].decode().replace('в 2018 году',phrase)
     for key in ['path','raw_path']:blobs[origin[key]]=raw.encode()
     origin.update(sha256=sha(raw),raw_sha256=sha(raw))
     start,end=raw.index('Команда'),raw.index('\n\nПродолжение.');better=raw[start:end]+'\n';worse='Команда создала сервис.\n'
@@ -22,7 +23,7 @@ def month_fixture(*,model=False):
         for suffix in ['','_raw']:
             old=row[side+suffix+'_path'];new=old.replace('date-adjunct-v1',MONTH_VERSION)
             blobs.pop(old);blobs[new]=text.encode();row[side+suffix+'_path']=new;row[side+suffix+'_sha256']=sha(text)
-    date_start=better.index('в мае 2018 года');date_end=date_start+len('в мае 2018 года')
+    date_start=better.index(phrase);date_end=date_start+len(phrase)
     proof.update(version=MONTH_VERSION,origin_sha256=sha(raw),origin_raw_sha256=sha(raw),raw_start=start,raw_end=end,
         input_sha256=sha(better),date_span=[date_start,date_end],remove_span=[date_start-1,date_end])
     review=proof['semantic_review']
@@ -35,6 +36,11 @@ def month_fixture(*,model=False):
 
 
 class MonthDateProofTest(unittest.TestCase):
+    def test_every_supported_month_passes_the_mechanical_gate(self):
+        for name in ['январе','феврале','марте','апреле','мае','июне','июле','августе','сентябре','октябре','ноябре','декабре']:
+            for model in [False,True]:
+                with self.subTest(month=name,model=model):self.assertEqual(validate_date_pair(*month_fixture(month_name=name,model=model)),[])
+
     def test_exact_agent_and_model_proof_pass_full_hook(self):
         for model in [False,True]:
             args=month_fixture(model=model);row,proof,origins,blobs=args;before=deepcopy(args)
