@@ -46,6 +46,34 @@ def fixture():
 
 
 class DateProofTest(unittest.TestCase):
+    def test_model_review_passes_the_complete_hook_with_actual_input_and_output(self):
+        from pathlib import Path
+        from test_date_model_review import model_fixture
+        from date_model_review import TEMPLATE
+        template=(Path(__file__).parent/'prompts/date-semantic-v2.txt').read_bytes()
+        row,proof,raw,better,worse,blobs=model_fixture(template)
+        origins=fixture()[2]
+        for split in ['scouting','confirmation']:
+            row['split']=origins['example']['split']=split
+            row['provenance']=json.dumps(proof,ensure_ascii=False)
+            blobs['manifest.csv']=csv_bytes(FIELDS,origins.values())
+            blobs['pairs/manifest.csv']=csv_bytes(PAIR_FIELDS,[row])
+            with self.subTest(split=split):
+                self.assertEqual(validate_date_pair(row,proof,origins,blobs),[])
+                self.assertEqual(validate(blobs),[])
+                self.assertTrue(validate({k:v for k,v in blobs.items() if k!=TEMPLATE}))
+
+    def test_model_provenance_never_skips_the_source_and_mutation_checks(self):
+        from pathlib import Path
+        from test_date_model_review import model_fixture
+        args=model_fixture((Path(__file__).parent/'prompts/date-semantic-v2.txt').read_bytes())
+        row,proof,raw,better,worse,blobs=args;origins=fixture()[2]
+        for field in ['origin_sha256','input_sha256']:
+            changed=deepcopy(proof);changed[field]='0'*64
+            with self.subTest(field=field): self.assertTrue(validate_date_pair(row,changed,origins,blobs))
+        changed=dict(blobs);changed[row['worse_raw_path']]+=' Ещё одно изменение.'.encode()
+        self.assertTrue(validate_date_pair(row,proof,origins,changed))
+
     def test_exact_origin_and_single_removal(self):
         args = fixture(); before = deepcopy(args)
         self.assertEqual(validate_date_pair(*args), [])
